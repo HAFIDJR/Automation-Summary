@@ -17,7 +17,11 @@ class ServiceTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name)
-        self.settings = make_settings(self.directory)
+        self.settings = make_settings(
+            self.directory,
+            DB_SUM_COLUMNS="amount",
+            DB_DATE_COLUMN="updated_at",
+        )
         self.state = StateStore(self.settings.ai.state_file)
         self.now = datetime(2026, 1, 1, 5, 0, tzinfo=timezone.utc)
         self.table = TableData(
@@ -73,6 +77,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(service.run_once().status, "sent")
         self.assertEqual(service.run_once().status, "sent")
         self.assertEqual(ai.calls, 1)
+        self.assertEqual(ai.inputs[0].figures.numeric_totals, {"amount": "30"})
         self.assertEqual(len(smtp.messages), 2)
         self.assertIsNotNone(self.state.cached_summary(ai.inputs[0].fingerprint))
 

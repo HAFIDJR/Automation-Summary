@@ -29,6 +29,23 @@ class MetricsTests(unittest.TestCase):
             build_summary_input(("name", "amount"), (("A", 10),)).fingerprint,
         )
 
+    def test_explicit_sum_columns_exclude_ids_and_keep_returns_separate(self):
+        result = build_summary_input(
+            ("recap_id", "d_qty", "ret_d_qty", "h_date"),
+            (
+                (1, 10, 2, datetime(2026, 1, 2)),
+                (2, 5, 1, datetime(2026, 1, 3)),
+            ),
+            sum_columns=("d_qty", "ret_d_qty"),
+            date_column="h_date",
+        )
+        self.assertEqual(
+            result.figures.numeric_totals,
+            {"d_qty": "15", "ret_d_qty": "3"},
+        )
+        self.assertNotIn("recap_id", result.figures.numeric_totals)
+        self.assertEqual(result.figures.latest_timestamp, "2026-01-03T00:00:00")
+
     def test_mixed_type_column_is_not_summed(self):
         result = build_summary_input(
             ("value",), ((1,), ("two",), (None,))

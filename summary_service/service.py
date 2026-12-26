@@ -161,7 +161,12 @@ class SummaryService:
             return RunOutcome("skipped_no_rows")
 
         try:
-            summary_input = build_summary_input(table.columns, table.rows)
+            summary_input = build_summary_input(
+                table.columns,
+                table.rows,
+                sum_columns=self.settings.database.sum_columns,
+                date_column=self.settings.database.date_column or None,
+            )
             fingerprint = summary_input.fingerprint
         except Exception as exc:
             logger.error("Could not calculate figures (%s)", type(exc).__name__)

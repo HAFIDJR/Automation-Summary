@@ -36,6 +36,20 @@ def build_query(settings: DatabaseSettings) -> QuerySpec:
         f"FROM {quote_identifier(settings.table_schema)}."
         f"{quote_identifier(settings.table_name)}"
     )
+    params: list[Any] = [settings.row_limit]
+    where: list[str] = []
+    if settings.start_date or settings.end_date:
+        if not settings.date_column:
+            raise ValueError("A date column is required for date filters")
+        date_column = quote_identifier(settings.date_column)
+        if settings.start_date:
+            where.append(f"{date_column} >= ?")
+            params.append(settings.start_date)
+        if settings.end_date:
+            where.append(f"{date_column} <= ?")
+            params.append(settings.end_date)
+    if where:
+        sql += " WHERE " + " AND ".join(where)
     if settings.order_by:
         sql += " ORDER BY " + ", ".join(
             f"{quote_identifier(column)} {direction}"
@@ -43,7 +57,7 @@ def build_query(settings: DatabaseSettings) -> QuerySpec:
         )
     return QuerySpec(
         sql=sql,
-        params=(settings.row_limit,),
+        params=tuple(params),
         columns=settings.select_columns,
     )
 

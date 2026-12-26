@@ -44,6 +44,42 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 make_settings(Path(directory), DB_ORDER_BY="secret_col DESC")
 
+    def test_recap_totals_and_date_filters_are_parameterized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = make_settings(
+                Path(directory),
+                DB_DATABASE="QL_MIS_GOES",
+                DB_TABLE="dbo.QL_r_recap_purchasing",
+                DB_SELECT_COLUMNS="recap_id,h_date,d_qty,d_netto,ret_d_qty",
+                DB_ORDER_BY="h_date DESC",
+                DB_ROW_LIMIT="1000",
+                DB_SUM_COLUMNS="d_qty,d_netto,ret_d_qty",
+                DB_DATE_COLUMN="h_date",
+                DB_START_DATE="2026-01-01",
+                DB_END_DATE="2026-01-31",
+            )
+            self.assertEqual(
+                settings.database.sum_columns,
+                ("d_qty", "d_netto", "ret_d_qty"),
+            )
+            query = build_query(settings.database)
+            self.assertIn("WHERE [h_date] >= ? AND [h_date] <= ?", query.sql)
+            self.assertEqual(
+                query.params,
+                (
+                    1000,
+                    "2026-01-01 00:00:00",
+                    "2026-01-31 23:59:59",
+                ),
+            )
+
+    def test_sum_and_date_columns_must_be_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ConfigError):
+                make_settings(Path(directory), DB_SUM_COLUMNS="not_selected")
+            with self.assertRaises(ConfigError):
+                make_settings(Path(directory), DB_START_DATE="2026-01-01")
+
     def test_whitespace_only_required_value_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ConfigError):

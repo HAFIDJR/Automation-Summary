@@ -5,8 +5,9 @@ A production-oriented Python service that reads a configurable SQL Server summar
 ## Behavior
 
 - Runs once at startup, then at the next local `:00` and `:30` boundary. Runs are sequential in one scheduler thread, so they cannot overlap. Set `SCHEDULE_TIMEZONE=UTC` for unattended/session-0 Windows tasks.
-- Uses a SELECT-only query with explicitly selected columns and a parameterized `TOP (?)` row limit. Empty result sets are logged and skipped without calling AI or SMTP.
-- Calculates row count, numeric-column totals, and a latest date/timestamp locally in Python. The AI receives those figures and the selected rows as JSON; it is never asked to calculate them. Figures describe the limited snapshot returned by `DB_ROW_LIMIT`, not an unrestricted table aggregate.
+- Uses a SELECT-only query with explicitly selected columns and a parameterized `TOP (?)` row limit. Optional `DB_START_DATE`/`DB_END_DATE` filters use the configured date column and parameterized values. Empty result sets are logged and skipped without calling AI or SMTP.
+- Calculates row count, configured numeric-column totals, and a latest date/timestamp locally in Python. The AI receives those figures and the selected rows as JSON; it is never asked to calculate them. Figures describe the limited snapshot returned by `DB_ROW_LIMIT`, not an unrestricted table aggregate.
+- The purchase recap configuration totals only `d_qty`, `d_netto_exc`, `d_netto`, `ret_d_qty`, `ret_d_netto_exc`, `ret_d_netto`, and `t_exped_sd_fee_amt`; return figures remain separate. The BE API and its `dbo.InsertRecapPurchasing` write procedure are not called.
 - Reuses the last successful AI summary when the canonical data fingerprint is unchanged. The fingerprint and summary survive restarts.
 - Persists every real AI attempt before calling the SDK. The daily counter resets at 00:00 UTC and stops real AI calls at 48 attempts, leaving headroom below the provider's 50-request limit.
 - Disables OpenAI SDK automatic retries (`max_retries=0`). Optional manual retries are limited to transient connection/5xx failures; 429, timeout, empty/invalid replies, and the local daily cap are not retried immediately.
@@ -78,18 +79,23 @@ Replace the example values in `.env`:
 
 ```dotenv
 DB_SERVER=sql-host,1433
-DB_DATABASE=YourDatabase
+DB_DATABASE=QL_MIS_GOES
 DB_USER=summary_reader
 DB_PASSWORD=your-sql-password
-DB_TABLE=dbo.TableName
-DB_SELECT_COLUMNS=name,amount,status,updated_at
-DB_ORDER_BY=updated_at DESC
-DB_ROW_LIMIT=100
+DB_TABLE=dbo.QL_r_recap_purchasing
+DB_SELECT_COLUMNS=recap_id,type_h,source_view,h_id,h_type,h_date,h_no,h_tax_no,h_note,h_status,d_id,m_company_id,m_depo_id,m_division_id,m_supp_id,m_item_id,d_qty,d_netto,d_netto_exc,ret_d_qty,ret_d_netto,ret_d_netto_exc,t_exped_sd_fee_amt
+DB_ORDER_BY=h_date DESC
+DB_ROW_LIMIT=1000
+DB_SUM_COLUMNS=d_qty,d_netto_exc,d_netto,ret_d_qty,ret_d_netto_exc,ret_d_netto,t_exped_sd_fee_amt
+DB_DATE_COLUMN=h_date
+DB_START_DATE=
+DB_END_DATE=
 ```
 
 - `DB_TABLE` must be `schema.table` with simple SQL identifiers. `DB_SELECT_COLUMNS` is a comma-separated list of actual column names; no `*`, expressions, or arbitrary SQL is accepted.
 - `DB_ORDER_BY` is optional and uses terms such as `updated_at DESC, id ASC`. Every ordering column must also be selected. Leave it blank if no ordering is needed.
-- `DB_ROW_LIMIT` defaults to 100 and is bounded to 10,000 rows. The limit is sent as a SQL parameter, not interpolated.
+- `DB_ROW_LIMIT` is bounded to 10,000 rows (the recap example uses 1000). The limit is sent as a SQL parameter, not interpolated.
+- `DB_SUM_COLUMNS` must be a subset of `DB_SELECT_COLUMNS`; leave it blank to disable numeric totals. `DB_DATE_COLUMN` must also be selected when date filters are used. Date-only start values begin at `00:00:00`, and date-only end values end at `23:59:59`; blank filters mean no date restriction.
 - The generated SQL contains only `SELECT`. Create/grant the SQL login a **SELECT-only** permission on the database/table; do not grant `INSERT`, `UPDATE`, `DELETE`, or DDL permissions. For Always On/read-only routing, optionally set `DB_APPLICATION_INTENT=ReadOnly`; leave it blank on servers that do not support that routing mode and rely on the SELECT-only login.
 - `DB_ENCRYPT=yes` and `DB_TRUST_SERVER_CERTIFICATE=no` are the secure defaults. Only disable certificate validation for an explicitly controlled test environment.
 

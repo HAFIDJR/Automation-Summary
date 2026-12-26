@@ -30,10 +30,22 @@ def _format_decimal(value: Decimal) -> str:
 
 
 def _numeric_totals(
-    columns: Sequence[str], rows: Sequence[Sequence[Any]]
+    columns: Sequence[str],
+    rows: Sequence[Sequence[Any]],
+    sum_columns: Sequence[str] | None = None,
 ) -> dict[str, str]:
+    if sum_columns is None:
+        selected = list(enumerate(columns))
+    else:
+        if len(set(sum_columns)) != len(sum_columns):
+            raise ValueError("Sum columns must not contain duplicates")
+        unknown = set(sum_columns) - set(columns)
+        if unknown:
+            raise ValueError("Sum columns must be selected columns")
+        selected = [(columns.index(column), column) for column in sum_columns]
+
     totals: dict[str, str] = {}
-    for index, column in enumerate(columns):
+    for index, column in selected:
         values: list[Decimal] = []
         is_numeric = True
         for row in rows:
@@ -68,9 +80,18 @@ def _latest_timestamp(rows: Sequence[Sequence[Any]], index: int) -> str | None:
 
 
 def build_summary_input(
-    columns: Sequence[str], rows: Iterable[Sequence[Any]]
+    columns: Sequence[str],
+    rows: Iterable[Sequence[Any]],
+    *,
+    sum_columns: Sequence[str] | None = None,
+    date_column: str | None = None,
 ) -> SummaryInput:
-    """Build the AI input using only row count and local Python calculations."""
+    """Build AI input using row count and explicitly selected local figures.
+
+    ``sum_columns=None`` retains the generic auto-detection behavior for
+    callers that do not provide a configuration. The service passes an empty
+    tuple when totals are disabled, preventing IDs from being summed accidentally.
+    """
 
     column_tuple = tuple(columns)
     if not column_tuple:
@@ -83,16 +104,23 @@ def build_summary_input(
             raise ValueError("A row does not match the selected column count")
 
     table = TableData(columns=column_tuple, rows=row_tuple)
-    numeric_totals = _numeric_totals(column_tuple, row_tuple)
+    numeric_totals = _numeric_totals(column_tuple, row_tuple, sum_columns)
     latest_timestamp = None
-    for index, column in enumerate(column_tuple):
-        candidate = _latest_timestamp(row_tuple, index)
-        if candidate is not None and (
-            latest_timestamp is None or candidate > latest_timestamp
-        ):
-            # The latest value is informative when there is one obvious date
-            # column. If several date columns exist, use the latest overall.
-            latest_timestamp = candidate
+    if date_column is not None:
+        if date_column not in column_tuple:
+            raise ValueError("Date column must be a selected column")
+        latest_timestamp = _latest_timestamp(
+            row_tuple, column_tuple.index(date_column)
+        )
+    else:
+        for index, column in enumerate(column_tuple):
+            candidate = _latest_timestamp(row_tuple, index)
+            if candidate is not None and (
+                latest_timestamp is None or candidate > latest_timestamp
+            ):
+                # The latest value is informative when there is one obvious date
+                # column. If several date columns exist, use the latest overall.
+                latest_timestamp = candidate
 
     figures = Figures(
         row_count=len(row_tuple),

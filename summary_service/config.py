@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Mapping
 
@@ -18,6 +19,7 @@ class ConfigError(ValueError):
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _OPENROUTER_URL = "https://openrouter.ai/api/v1"
+_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _value(
@@ -84,6 +86,26 @@ def _number(
     if not minimum <= result <= maximum:
         raise ConfigError(f"{key} must be between {minimum} and {maximum}")
     return result
+
+
+def _date_filter(env: Mapping[str, str], key: str, *, end: bool = False) -> str:
+    """Normalize an optional ISO date/datetime for a parameterized SQL filter."""
+
+    raw = _value(env, key, "")
+    if not raw:
+        return ""
+    try:
+        if _DATE_ONLY.fullmatch(raw):
+            parsed = datetime.strptime(raw, "%Y-%m-%d")
+            if end:
+                return parsed.strftime("%Y-%m-%d 23:59:59")
+            return parsed.strftime("%Y-%m-%d 00:00:00")
+        parsed = datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{key} must be an ISO date or datetime") from exc
+    if parsed.tzinfo is not None:
+        raise ConfigError(f"{key} must not include a timezone")
+    return parsed.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _boolean(env: Mapping[str, str], key: str, default: bool) -> bool:
@@ -154,6 +176,10 @@ class DatabaseSettings:
     application_intent: str = ""
     retries: int = 2
     retry_backoff_seconds: float = 1.0
+    sum_columns: tuple[str, ...] = ()
+    date_column: str = ""
+    start_date: str = ""
+    end_date: str = ""
 
     @property
     def full_table_name(self) -> str:
@@ -287,6 +313,29 @@ class Settings:
                 raise ConfigError("DB_APPLICATION_INTENT may only be ReadOnly")
             application_intent = "ReadOnly"
 
+        sum_raw = _value(env, "DB_SUM_COLUMNS", "")
+        sum_columns = _identifiers(sum_raw, "DB_SUM_COLUMNS") if sum_raw else ()
+        if len(set(sum_columns)) != len(sum_columns):
+            raise ConfigError("DB_SUM_COLUMNS must not contain duplicates")
+        if any(column not in select_columns for column in sum_columns):
+            raise ConfigError("DB_SUM_COLUMNS columns must also be in DB_SELECT_COLUMNS")
+
+        date_column = _value(env, "DB_DATE_COLUMN", "")
+        if date_column:
+            date_column = _identifier(date_column, "DB_DATE_COLUMN")
+            if date_column not in select_columns:
+                raise ConfigError(
+                    "DB_DATE_COLUMN must also be in DB_SELECT_COLUMNS"
+                )
+        start_date = _date_filter(env, "DB_START_DATE")
+        end_date = _date_filter(env, "DB_END_DATE", end=True)
+        if (start_date or end_date) and not date_column:
+            raise ConfigError(
+                "DB_DATE_COLUMN is required when DB_START_DATE or DB_END_DATE is set"
+            )
+        if start_date and end_date and start_date > end_date:
+            raise ConfigError("DB_START_DATE must not be after DB_END_DATE")
+
         db_settings = DatabaseSettings(
             driver=driver,
             server=server,
@@ -311,6 +360,10 @@ class Settings:
                 env, "DB_TRUST_SERVER_CERTIFICATE", False
             ),
             application_intent=application_intent,
+            sum_columns=sum_columns,
+            date_column=date_column,
+            start_date=start_date,
+            end_date=end_date,
             retries=_integer(env, "DB_RETRIES", 2, minimum=0, maximum=5),
             retry_backoff_seconds=_number(
                 env,
