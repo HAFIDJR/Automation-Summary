@@ -1,0 +1,5 @@
+# Verified for CPython 3.14 (including Windows x86-64 wheels where applicable):
+# pyodbc 5.5.0 publishes cp314 wheels; the other two releases declare 3.14 support.
+pyodbc==5.5.0
+openai==3.76.1
+python-dotenv==1.2.5
